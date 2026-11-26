@@ -89,6 +89,8 @@ class Game:
         self.calib_powers = []
         self.shot_idx = 0
         self.practice_level = 1
+        self.fps = 0.0
+        self.show_debug = False
         self._reset_stats()
 
     def _reset_stats(self):
@@ -172,8 +174,12 @@ class Game:
         if self.has_pose:
             self.last_pose_t = t
 
+        if self.last_t is not None and t > self.last_t:
+            self.fps = 0.9 * self.fps + 0.1 / (t - self.last_t) if self.fps else 1.0 / (t - self.last_t)
+
         if self.state in (PLAYING, CALIBRATING):
             event = self.detector.update(landmarks, t, width, height)
+            self.logger.log_debug(frame_idx, t, self.detector.debug)
             accepting = self.state == CALIBRATING or self.mode == PRACTICE or self.time_left > 0
             if event is not None and accepting:
                 self._launch(event, frame_idx)
@@ -327,6 +333,9 @@ class Game:
             return None
         if ch == "q":
             return "quit"
+        if ch == "d":
+            self.show_debug = not self.show_debug
+            return None
 
         if self.state == MENU:
             if ch == "1":
@@ -381,6 +390,9 @@ class Game:
             R.put_text(img, "No player detected - step back so your upper body is visible",
                        (w // 2, h // 2), 0.8 * s, R.YELLOW, 2, center=True)
 
+        if self.show_debug:
+            self._draw_debug(img)
+
         if self.state == GAME_OVER:
             return
         for i, p in enumerate(self.popups):
@@ -388,6 +400,38 @@ class Game:
             y = self.hoop.y - self.hoop.board_height - 30 * s - p["offset"] * s - i * 45 * s
             x = float(np.clip(self.hoop.x - self.hoop.direction * 120 * s, 200 * s, w - 200 * s))
             R.put_text(img, p["text"], (x, max(y, 40 * s)), scale, p["color"], max(2, int(3 * s)), center=True)
+
+    def _draw_debug(self, img):
+        w, h = self.size
+        s = self.scale
+        d = self.detector.debug
+        det = self.detector
+        x, y = w // 2 - 230 * s, 130 * s
+
+        def mark(ok):
+            return ("OK", R.GREEN) if ok else ("NO", R.RED)
+
+        lines = [(f"FPS {self.fps:4.1f}   detector {det.state}", R.WHITE)]
+        if self.state not in (PLAYING, CALIBRATING):
+            lines.append(("start calibration or a game to see checks", R.GREY))
+        elif d.get("hidden"):
+            lines.append(("not visible: " + ", ".join(d["hidden"]), R.RED))
+        elif "elbow" in d:
+            checks = [
+                ("SET: wrist above shoulder", d["wrist_above_shoulder"]),
+                (f"SET: elbow < {det.set_elbow_max:.0f} (now {d['elbow']:.0f})", d["elbow"] < det.set_elbow_max),
+                (f"RELEASE: elbow >= {det.release_elbow_min:.0f}", d["elbow"] >= det.release_elbow_min),
+                ("RELEASE: wrist above nose", d["wrist_above_nose"]),
+                (f"RELEASE: speed >= {det.min_upward_speed:.1f} (peak {d['peak']:.1f})",
+                 d["peak"] >= det.min_upward_speed),
+            ]
+            for label, ok in checks:
+                text, color = mark(ok)
+                lines.append((f"[{text}] {label}", color))
+
+        R.panel(img, (x, y), (x + 460 * s, y + (20 + 26 * len(lines)) * s), alpha=0.7)
+        for i, (text, color) in enumerate(lines):
+            R.put_text(img, text, (x + 12 * s, y + (30 + 26 * i) * s), 0.55 * s, color, 1)
 
     def _ui_x(self, panel_width):
         """Left edge for a HUD panel on the side of the screen away from the hoop."""
@@ -497,7 +541,7 @@ class Game:
         R.panel(img, (w * 0.15, 10 * s), (w * 0.85, 120 * s), alpha=0.7)
         R.put_text(img, f"CALIBRATION  {len(self.calib_powers)}/{CALIBRATION_SHOTS}",
                    (w // 2, 45 * s), 1.0 * s, R.CYAN, 2, center=True)
-        R.put_text(img, "Take comfortable, normal-strength shots. ESC to cancel.",
+        R.put_text(img, "Take comfortable, normal-strength shots. D = debug, ESC = cancel.",
                    (w // 2, 90 * s), 0.6 * s, R.WHITE, 1, center=True)
         self._draw_status(img, 25 * s, h - 80 * s)
 

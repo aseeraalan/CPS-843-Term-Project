@@ -16,7 +16,7 @@ from typing import Optional
 import numpy as np
 
 from .form_analysis import FormResult, analyze_shooting_form
-from .pose_utils import all_visible, calculate_angle, side_indices, to_pixels
+from .pose_utils import calculate_angle, side_indices, to_pixels
 
 READY, SET, COOLDOWN = "READY", "SET", "COOLDOWN"
 
@@ -34,7 +34,7 @@ class ShotEvent:
 
 class ShotDetector:
     def __init__(self, hand="right", set_elbow_max=120.0, release_elbow_min=145.0,
-                 min_upward_speed=1.5, smoothing=0.5, velocity_window=0.12,
+                 min_upward_speed=1.5, smoothing=0.5, velocity_window=0.12, max_velocity_span=0.35,
                  cooldown=0.5, cooldown_timeout=3.0, lost_timeout=0.5):
         self.hand = hand
         self.set_elbow_max = set_elbow_max
@@ -42,6 +42,7 @@ class ShotDetector:
         self.min_upward_speed = min_upward_speed
         self.smoothing = smoothing
         self.velocity_window = velocity_window
+        self.max_velocity_span = max_velocity_span
         self.cooldown = cooldown
         self.cooldown_timeout = cooldown_timeout
         self.lost_timeout = lost_timeout
@@ -59,16 +60,23 @@ class ShotDetector:
         self.last_seen = None
         self.elbow_angle = 0.0
         self.upward_speed = 0.0
+        self.debug = {}
 
     def set_hand(self, hand):
         self.hand = hand
         self.reset()
 
     def _upward_speed(self, t):
-        """Least-squares slope of wrist height over the last velocity_window seconds."""
+        """Least-squares slope of wrist height over the last velocity_window seconds.
+
+        Low-FPS webcams may deliver fewer than 3 frames per window, so fall back to the
+        last 3 frames as long as they span no more than max_velocity_span seconds.
+        """
         pts = [(ht, w[1], sw) for ht, w, sw in self.history if t - ht <= self.velocity_window]
         if len(pts) < 3:
-            return 0.0
+            pts = [(ht, w[1], sw) for ht, w, sw in list(self.history)[-3:]]
+            if len(pts) < 2 or t - pts[0][0] > self.max_velocity_span:
+                return 0.0
         ts = np.array([q[0] for q in pts])
         ys = np.array([q[1] for q in pts])
         sw = np.mean([q[2] for q in pts])
@@ -85,7 +93,12 @@ class ShotDetector:
         idx = side_indices(self.hand)
         required = [idx["shoulder"], idx["elbow"], idx["wrist"], idx["other_shoulder"], idx["nose"]]
 
-        if landmarks is None or not all_visible(landmarks, required):
+        names = ["shoulder", "elbow", "wrist", "other_shoulder", "nose"]
+        hidden = [n for n, i in zip(names, required)
+                  if landmarks is None or getattr(landmarks[i], "visibility", 1.0) < 0.5]
+        self.debug = {"state": self.state, "hidden": hidden}
+
+        if landmarks is None or hidden:
             if self.last_seen is not None and t - self.last_seen > self.lost_timeout:
                 if self.state == SET:
                     self.state = READY
@@ -113,6 +126,13 @@ class ShotDetector:
 
         self.elbow_angle = calculate_angle(p["shoulder"], p["elbow"], p["wrist"])
         wrist_y = p["wrist"][1]
+        self.debug.update({
+            "elbow": self.elbow_angle,
+            "wrist_above_shoulder": bool(wrist_y < p["shoulder"][1]),
+            "wrist_above_nose": bool(wrist_y < p["nose"][1]),
+            "speed": self.upward_speed,
+            "peak": self.peak_power(t),
+        })
 
         if self.state == READY:
             if wrist_y < p["shoulder"][1] and self.elbow_angle < self.set_elbow_max:

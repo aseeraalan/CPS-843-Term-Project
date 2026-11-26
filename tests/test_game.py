@@ -95,6 +95,10 @@ class DetectorTests(unittest.TestCase):
         self.assertGreater(events[0].power, 1.5)
         self.assertGreater(events[0].release_elbow_angle, 145)
 
+    def test_low_fps_shot_detected(self):
+        events = run_detector(shooting_motion(release_frames=3), fps=12.0)
+        self.assertEqual(len(events), 1)
+
     def test_slow_arm_raise_ignored(self):
         self.assertEqual(run_detector(shooting_motion(release_frames=90)), [])
 

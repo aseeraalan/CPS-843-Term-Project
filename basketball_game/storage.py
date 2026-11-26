@@ -68,6 +68,8 @@ SHOT_FIELDS = [
     "outcome", "swish", "rim_touches", "board_touch", "points", "streak_after",
 ]
 EVENT_FIELDS = ["frame_idx", "t", "type"]
+DEBUG_FIELDS = ["frame_idx", "t", "state", "hidden", "elbow", "wrist_above_shoulder",
+                "wrist_above_nose", "speed", "peak"]
 
 
 class SessionLogger:
@@ -88,6 +90,10 @@ class SessionLogger:
         self._events = csv.DictWriter(self._events_file, fieldnames=EVENT_FIELDS)
         self._events.writeheader()
 
+        self._debug_file = open(self.dir / "debug.csv", "w", newline="", encoding="utf-8")
+        self._debug = csv.DictWriter(self._debug_file, fieldnames=DEBUG_FIELDS, extrasaction="ignore")
+        self._debug.writeheader()
+
         self.frames = 0
         self.frames_with_pose = 0
         self.pose_ms_total = 0.0
@@ -102,6 +108,14 @@ class SessionLogger:
     def log_event(self, frame_idx, t, kind):
         self._events.writerow({"frame_idx": frame_idx, "t": f"{t:.4f}", "type": kind})
         self._events_file.flush()
+
+    def log_debug(self, frame_idx, t, debug):
+        row = {"frame_idx": frame_idx, "t": f"{t:.4f}", **debug}
+        row["hidden"] = ";".join(debug.get("hidden", []))
+        for k in ("elbow", "speed", "peak"):
+            if k in row:
+                row[k] = f"{row[k]:.2f}"
+        self._debug.writerow(row)
 
     def log_shot(self, row):
         row = {"session_id": self.session_id, **row}
@@ -123,3 +137,4 @@ class SessionLogger:
         _write_json(self.dir / "session.json", summary)
         self._shots_file.close()
         self._events_file.close()
+        self._debug_file.close()

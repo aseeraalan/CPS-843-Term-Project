@@ -39,7 +39,7 @@ def open_source(args):
     if args.video:
         cap = cv2.VideoCapture(args.video)
     else:
-        cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
+        cap = cv2.VideoCapture(args.camera)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
     if not cap.isOpened():
