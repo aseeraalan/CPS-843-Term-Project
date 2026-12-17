@@ -40,3 +40,24 @@ def to_pixels(landmarks, idx, width, height):
 
 def all_visible(landmarks, idxs, threshold=0.5):
     return all(getattr(landmarks[i], "visibility", 1.0) >= threshold for i in idxs)
+
+
+def to_world(landmarks, idx, width=None, height=None):
+    """MediaPipe estimated world position in metres (hip-centred, y down)."""
+    lm = landmarks[idx]
+    return np.array([lm.x, lm.y, lm.z], dtype=float)
+
+
+def calculate_angle_3d(a, b, c):
+    """Interior 3D angle; undefined for coincident/non-finite points."""
+    u, v = np.asarray(a, float) - b, np.asarray(c, float) - b
+    denom = np.linalg.norm(u) * np.linalg.norm(v)
+    if not np.isfinite(denom) or denom <= 1e-12:
+        return float("nan")
+    return float(np.degrees(np.arccos(np.clip(np.dot(u, v) / denom, -1, 1))))
+
+
+def valid_world(landmarks, indices, threshold=0.5):
+    return (landmarks is not None and
+            all(i < len(landmarks) and getattr(landmarks[i], "visibility", 0) >= threshold
+                and np.isfinite(to_world(landmarks, i)).all() for i in indices))

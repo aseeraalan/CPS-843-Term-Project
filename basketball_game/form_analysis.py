@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .pose_utils import all_visible, calculate_angle, side_indices, to_pixels
+from .pose_utils import all_visible, calculate_angle, side_indices, to_pixels, to_world, calculate_angle_3d, valid_world
 
 ELBOW_RANGE = (85.0, 100.0)
 KNEE_RANGE = (150.0, 175.0)
@@ -41,8 +41,35 @@ class FormResult:
 
 
 def analyze_shooting_form(landmarks, width, height, hand="right"):
+    return _analyze(landmarks, width, height, hand, False)
+
+
+def analyze_shooting_form_3d(landmarks, width=None, height=None, hand="right"):
+    """Apply the same set-point penalties using world geometry.
+
+    Flare/hip alignment use the horizontal shoulder axis rather than camera x.
+    Returns None for unreliable or geometrically degenerate upper-body data.
+    """
     idx = side_indices(hand)
-    p = {k: to_pixels(landmarks, i, width, height) for k, i in idx.items()}
+    required = [idx[k] for k in ("shoulder", "other_shoulder", "elbow", "wrist")]
+    if not valid_world(landmarks, required):
+        return None
+    return _analyze(landmarks, width, height, hand, True)
+
+
+def _analyze(landmarks, width, height, hand, world):
+    idx = side_indices(hand)
+    point = to_world if world else to_pixels
+    angle = calculate_angle_3d if world else calculate_angle
+    visible = valid_world if world else all_visible
+    p = {k: point(landmarks, i, width, height) for k, i in idx.items()}
+    axis = p["shoulder"] - p["other_shoulder"]
+    if world:
+        axis[1] = 0
+        if np.linalg.norm(axis) <= 1e-6:
+            return None
+        axis /= np.linalg.norm(axis)
+    lateral = lambda a, b: abs(float(np.dot(a - b, axis))) if world else abs(a[0] - b[0])
     shoulder_width = max(np.linalg.norm(p["shoulder"] - p["other_shoulder"]), 1e-6)
 
     result = FormResult(score=100)
@@ -54,7 +81,9 @@ def analyze_shooting_form(landmarks, width, height, hand="right"):
             result.corrections.append(correction)
         result.score -= PENALTIES[issue]
 
-    elbow_angle = calculate_angle(p["shoulder"], p["elbow"], p["wrist"])
+    elbow_angle = angle(p["shoulder"], p["elbow"], p["wrist"])
+    if world and not np.isfinite(elbow_angle):
+        return None
     if ELBOW_RANGE[0] <= elbow_angle <= ELBOW_RANGE[1]:
         result.feedback.append("Elbow angle: good")
     elif elbow_angle < ELBOW_RANGE[0]:
@@ -74,15 +103,15 @@ def analyze_shooting_form(landmarks, width, height, hand="right"):
     else:
         fail("wrist_low", "Wrist position: too low", "Raise your wrist above your elbow")
 
-    elbow_flare = abs(p["elbow"][0] - p["shoulder"][0]) / shoulder_width
+    elbow_flare = lateral(p["elbow"], p["shoulder"]) / shoulder_width
     if elbow_flare < ELBOW_FLARE_MAX:
         result.feedback.append("Arm alignment: good")
     else:
         fail("elbow_flare", "Arm alignment: elbow flaring", "Keep your elbow under the ball")
 
     hip_offset = float("nan")
-    if all_visible(landmarks, [idx["hip"]]):
-        hip_offset = abs(p["hip"][0] - p["shoulder"][0]) / shoulder_width
+    if visible(landmarks, [idx["hip"]]):
+        hip_offset = lateral(p["hip"], p["shoulder"]) / shoulder_width
         if hip_offset < HIP_OFFSET_MAX:
             result.feedback.append("Body alignment: good")
         else:
@@ -91,9 +120,11 @@ def analyze_shooting_form(landmarks, width, height, hand="right"):
         result.feedback.append("Body alignment: hips not visible")
 
     knee_angle = float("nan")
-    if all_visible(landmarks, [idx["hip"], idx["knee"], idx["ankle"]]):
-        knee_angle = calculate_angle(p["hip"], p["knee"], p["ankle"])
-        if KNEE_RANGE[0] <= knee_angle <= KNEE_RANGE[1]:
+    if visible(landmarks, [idx["hip"], idx["knee"], idx["ankle"]]):
+        knee_angle = angle(p["hip"], p["knee"], p["ankle"])
+        if world and not np.isfinite(knee_angle):
+            result.feedback.append("Knee bend: unavailable")
+        elif KNEE_RANGE[0] <= knee_angle <= KNEE_RANGE[1]:
             result.feedback.append("Knee bend: good")
         elif knee_angle > KNEE_RANGE[1]:
             fail("knees_straight", "Knee bend: too straight", "Bend your knees for power")
@@ -110,6 +141,6 @@ def analyze_shooting_form(landmarks, width, height, hand="right"):
         "elbow_flare": elbow_flare,
         "hip_offset": hip_offset,
         "wrist_above_elbow": wrist_above_elbow,
-        "shoulder_width_px": shoulder_width,
+        ("shoulder_width_m" if world else "shoulder_width_px"): float(shoulder_width),
     }
     return result

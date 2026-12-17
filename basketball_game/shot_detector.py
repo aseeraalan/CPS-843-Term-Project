@@ -15,8 +15,8 @@ from typing import Optional
 
 import numpy as np
 
-from .form_analysis import FormResult, analyze_shooting_form
-from .pose_utils import calculate_angle, side_indices, to_pixels
+from .form_analysis import FormResult, analyze_shooting_form, analyze_shooting_form_3d
+from .pose_utils import calculate_angle, side_indices, to_pixels, to_world, calculate_angle_3d, valid_world
 
 READY, SET, COOLDOWN = "READY", "SET", "COOLDOWN"
 
@@ -33,6 +33,16 @@ class ShotEvent:
 
 
 class ShotDetector:
+    point = staticmethod(to_pixels)
+    angle = staticmethod(calculate_angle)
+    form_analysis = staticmethod(analyze_shooting_form)
+
+    def missing(self, landmarks, index):
+        return landmarks is None or getattr(landmarks[index], "visibility", 1.0) < 0.5
+
+    def wrist_for_event(self, p):
+        return p["wrist"].copy()
+
     def __init__(self, hand="right", set_elbow_max=120.0, release_elbow_min=145.0,
                  min_upward_speed=1.5, smoothing=0.5, velocity_window=0.12, max_velocity_span=0.35,
                  cooldown=0.5, cooldown_timeout=3.0, lost_timeout=0.5):
@@ -95,7 +105,7 @@ class ShotDetector:
 
         names = ["shoulder", "elbow", "wrist", "other_shoulder", "nose"]
         hidden = [n for n, i in zip(names, required)
-                  if landmarks is None or getattr(landmarks[i], "visibility", 1.0) < 0.5]
+                  if self.missing(landmarks, i)]
         self.debug = {"state": self.state, "hidden": hidden}
 
         if landmarks is None or hidden:
@@ -107,7 +117,7 @@ class ShotDetector:
             return None
         self.last_seen = t
 
-        p = {k: to_pixels(landmarks, i, width, height) for k, i in idx.items()}
+        p = {k: self.point(landmarks, i, width, height) for k, i in idx.items()}
         sw = max(np.linalg.norm(p["shoulder"] - p["other_shoulder"]), 1e-6)
 
         if self.smoothed_wrist is None:
@@ -124,7 +134,7 @@ class ShotDetector:
         while self.speed_history and t - self.speed_history[0][0] > 1.0:
             self.speed_history.popleft()
 
-        self.elbow_angle = calculate_angle(p["shoulder"], p["elbow"], p["wrist"])
+        self.elbow_angle = self.angle(p["shoulder"], p["elbow"], p["wrist"])
         wrist_y = p["wrist"][1]
         self.debug.update({
             "elbow": self.elbow_angle,
@@ -145,8 +155,10 @@ class ShotDetector:
             if self.elbow_angle < self.set_elbow_max:
                 err = abs(self.elbow_angle - 90.0)
                 if err < self.set_form_err:
-                    self.set_form_err = err
-                    self.set_form = analyze_shooting_form(landmarks, width, height, self.hand)
+                    form = self.form_analysis(landmarks, width, height, self.hand)
+                    if form is not None:
+                        self.set_form_err = err
+                        self.set_form = form
 
             if wrist_y > p["shoulder"][1] + 0.3 * sw:
                 self.state = READY
@@ -164,7 +176,7 @@ class ShotDetector:
                     power=self.peak_power(t),
                     release_elbow_angle=self.elbow_angle,
                     release_height=float((p["nose"][1] - wrist_y) / sw),
-                    release_wrist_px=p["wrist"].copy(),
+                    release_wrist_px=self.wrist_for_event(p),
                     set_duration=t - self.set_start,
                 )
 
@@ -175,3 +187,37 @@ class ShotDetector:
                 self.state = READY
 
         return None
+
+
+class WorldShotDetector(ShotDetector):
+    """Independent research detector. Same FSM, thresholds and temporal filter.
+
+    World landmarks are estimated in metres relative to the hip centre;
+    power is vertical world wrist speed divided by 3D shoulder width.
+    It is not a calibrated ball speed and must not drive the 2D game.
+    """
+    point = staticmethod(to_world)
+    angle = staticmethod(calculate_angle_3d)
+    form_analysis = staticmethod(analyze_shooting_form_3d)
+
+    def missing(self, landmarks, index):
+        return not valid_world(landmarks, [index])
+
+    def wrist_for_event(self, p):
+        # No image projection is inferred from world coordinates.
+        return np.full(2, np.nan)
+
+    def update(self, landmarks, t, width, height):
+        idx = side_indices(self.hand)
+        keys = ("shoulder", "other_shoulder", "elbow", "wrist", "nose")
+        if valid_world(landmarks, [idx[k] for k in keys]):
+            p = {k: to_world(landmarks, idx[k]) for k in keys}
+            axis = p["shoulder"] - p["other_shoulder"]
+            axis[1] = 0
+            if (np.linalg.norm(axis) <= 1e-6 or not np.isfinite(
+                    self.angle(p["shoulder"], p["elbow"], p["wrist"]))):
+                landmarks = None
+        # Clear stale speed as well as wrist history on world-data gaps.
+        if self.last_seen is not None and t - self.last_seen > self.lost_timeout:
+            self.reset()
+        return super().update(landmarks, t, width, height)
