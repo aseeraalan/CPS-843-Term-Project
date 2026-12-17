@@ -75,3 +75,107 @@ python -m unittest -v
 | `basketball_game/game.py` | Modes, scoring, levels, shot outcome model, HUD |
 | `basketball_game/storage.py` | High scores, config, session logging |
 | `analyze_results.py` | Report tables and figures |
+
+## Extension: paired 2D versus estimated 3D pose and four-phase analysis
+
+**Use Python 3.11 or 3.12.** The original game is still the default; its
+2D set-point score, shot thresholds, power calibration, ball physics and
+outcome model are unchanged. Comparison mode does not affect game scoring.
+
+### Play with paired research feedback
+
+```bash
+python main.py --compare --participant P01 --view 45 --autostart practice
+```
+
+This runs independent 2D and 3D detectors on the same frames, including menu
+and calibration frames, and displays detected-shot counts and the last completed
+phase assessments. Press G for every actual release if labelling live; add
+`--annotated` **only** when all actual releases in the entire session are marked
+(including intentionally negative sessions). The comparison stream is independent
+of whether virtual balls are launched or resolve.
+
+### Recommended experiment: offline replay with human-labelled timestamps
+
+Use constant-frame-rate recordings, one participant, one hand and one angle per
+clip. Use anonymous participant IDs and view labels such as 0, 45 and 90.
+Manually annotate the real release time in seconds from the first video frame,
+independently of the detector output. Each clip has a separate CSV with header
+`t` and one release timestamp per row; a header-only CSV explicitly indicates
+that a fully annotated clip contains no real shots. Omit the annotation argument
+for unlabelled clips. Do not treat unlabelled clips as negatives.
+
+```bash
+python compare_pose.py --video recordings/P01_45.mp4 --ground-truth annotations/P01_45.csv --participant P01 --view 45 --hand right
+python comparison_results.py --logs logs --out figures --tolerance 0.75
+```
+
+Run the first command for each recording, including non-shooting motions.
+It replays each frame once without the GUI or game, and both detectors receive
+the same image/world landmark inference and timestamp. Each clip gets a unique
+log directory; `--out` can select a specific empty directory. Keep camera
+placement, frame rate, model complexity and software version consistent.
+The original game evaluation remains available via `python analyze_results.py`;
+the separate comparison script evaluates the research logs, not virtual outcomes.
+
+### Implementation and interpretation
+
+- **2D** uses the original resolution-corrected pixel coordinates, projected
+  shoulder width, original angle, wrist smoothing, release thresholds and FSM.
+- **3D** uses MediaPipe's estimated hip-centred world landmarks in metres, dot
+  product interior angles and 3D shoulder width; lateral alignment is projected
+  onto the horizontal shoulder axis. The same nominal FSM thresholds are used.
+  World wrist speed is hip-relative, whereas baseline pixel wrist speed also
+  includes image translation; differences cannot be attributed to angle
+  representation alone. No 2D fallback is counted as 3D.
+- **Preparation**: deepest visible knee bend within 0.75 s before entering SET
+  among arm-down observations; provisional 150–175 degree target (same knee
+  range as the baseline). No visible knee sample means unavailable.
+- **Set point**: same selected frame and penalties as the baseline, using the
+  respective geometry. Lower-body omissions retain the baseline behaviour.
+- **Release**: record elbow angle, release height, peak wrist speed and set
+  duration; a separate provisional 160-degree extension feedback target does
+  not change detection decisions (the release gate remains 145 degrees).
+- **Follow-through**: observe for 0.35 s after release, check elbow >= 145
+  degrees and wrist above nose. A frame gap > 0.15 s, missing upper-body pose
+  or an early end makes the result unavailable. The first sample at/after
+  the window closes the observation. No ball or wrist-flick tracking.
+- Scores and phase targets are heuristics, not validated coaching grades.
+  Estimated 3D world landmarks are not calibrated motion-capture measurements.
+  No claim of improved real-world accuracy is made before testing.
+
+### Comparison outputs
+
+| File | Contents |
+|---|---|
+| comparison_frames.csv | Both modes, model validity, frame timestamps, angles, detected releases, per-mode analysis time, shared pose inference time |
+| comparison_shots.jsonl | One strict JSON object per detected release, four phase assessments (null/unavailable for missing data) |
+| comparison_meta.json | Participant, view, hand, source and annotation status |
+| comparison_ground_truth.csv | Imported real release times (offline labelled clips) |
+| figures/pose_comparison.csv | Per-participant, per-view and pooled counts, precision, recall, F1, visibility coverage, timings and phase summaries |
+| figures/comparison_f1.png | View-wise detection F1 when defined |
+| figures/comparison_valid_frame_fraction.png | View-wise valid-frame fraction |
+
+Precision/recall/F1 use only fully annotated clips and one-to-one timestamp
+matching (default tolerance 0.75 s). Undefined denominators remain blank
+(including F1 when TP=FP=FN=0), not fabricated zeros. Phase pass rates are
+computed only among observable, detected phases and are not phase accuracy.
+Analysis timing excludes shared inference, which is logged separately.
+Do not compare phase pass rates as ground-truth accuracy. Synthetic unit
+tests validate logic only, not human shooting results.
+
+### Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The original 16 regression tests are retained; additional tests exercise depth,
+yaw invariance, left hand, missing data, complete/incomplete phase capture, and
+labelled negative versus unlabelled clips.
+
+Validation during implementation: all 28 automated tests passed (16 original
+and 12 extension tests) with Python 3.12, MediaPipe 0.10.21, OpenCV 4.11 and
+NumPy 1.26.4. A blank-video offline smoke test also ran successfully. Live
+camera/GUI interaction and real participant recordings were not tested here.
+No experimental results are bundled.

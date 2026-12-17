@@ -13,6 +13,8 @@ import mediapipe as mp
 
 from basketball_game.game import Game
 from basketball_game.storage import SessionLogger, load_config
+from basketball_game.pose_comparison import PoseComparison
+from basketball_game.render import put_text
 
 mp_drawing = mp.solutions.drawing_utils
 mp_pose = mp.solutions.pose
@@ -32,6 +34,10 @@ def parse_args():
     ap.add_argument("--seed", type=int, help="random seed for reproducible shot outcomes")
     ap.add_argument("--autostart", choices=["timed", "practice"], help="skip the menu")
     ap.add_argument("--fast", action="store_true", help="process video files as fast as possible")
+    ap.add_argument("--compare", action="store_true", help="log paired 2D/3D and all four phases")
+    ap.add_argument("--participant", default="unknown", help="anonymous participant ID")
+    ap.add_argument("--view", default="unknown", help="camera view label (e.g. 0, 45, 90)")
+    ap.add_argument("--annotated", action="store_true", help="confirm G marks cover every shot (including zero)")
     return ap.parse_args()
 
 
@@ -69,6 +75,10 @@ def main():
     }
     logger = SessionLogger(settings)
     game = Game(config, logger, mirror=mirror, seed=args.seed)
+    comparison = PoseComparison(logger.dir, config["hand"], args.participant, args.view) if args.compare else None
+    if comparison:
+        comparison.meta["annotated"] = args.annotated
+        comparison.meta["source"] = settings["source"]
     writer = None
 
     window = "CV Hoops"
@@ -115,6 +125,19 @@ def main():
                 if args.autostart and frame_idx == 0:
                     game.start(args.autostart)
                 game.draw(display)
+                if comparison:
+                    world = getattr(results, "pose_world_landmarks", None)
+                    comparison.set_hand(config["hand"])
+                    comparison.update(landmarks, world.landmark if world else None, t, frame_idx, w, h, pose_ms=pose_ms)
+                    for i, mode in enumerate(("2d", "3d")):
+                        last = comparison.latest[mode]
+                        phase = "" if last is None else (
+                            f" | prep: {last['preparation']['status']}"
+                            f" | set: {last['set_point']['score']}"
+                            f" | release: {last['release']['status']}"
+                            f" | follow: {last['follow_through']['status']}")
+                        put_text(display, f"{mode.upper()}: {comparison.counts[mode]} shots{phase}",
+                                 (15, h - 48 + 24 * i), 0.5)
                 cv2.imshow(window, display)
 
                 delay = 1
@@ -133,6 +156,8 @@ def main():
         cap.release()
         if writer is not None:
             writer.release()
+        if comparison:
+            comparison.close()
         logger.close()
         cv2.destroyAllWindows()
         print(f"Session log: {logger.dir}")
