@@ -1,0 +1,1 @@
+session_id,mode,shot_idx,frame_idx,t_release,level,hand,form_score,issues,elbow_angle_set,knee_angle_set,shoulder_tilt,elbow_flare,hip_offset,wrist_above_elbow,release_elbow_angle,release_height,set_duration,power,target_power,arc_deg,power_error,noise_sd,speed_mult,launch_x,launch_y,hoop_x,hoop_y,outcome,swish,rim_touches,board_touch,points,streak_after

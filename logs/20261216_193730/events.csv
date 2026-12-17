@@ -1,0 +1,14 @@
+frame_idx,t,type
+84,11.5596,detected_shot
+181,23.3445,detected_shot
+193,24.8601,detected_shot
+228,29.2664,detected_shot
+318,39.9144,detected_shot
+1076,131.1570,detected_shot
+1199,147.6631,detected_shot
+1257,155.4732,detected_shot
+1614,203.2200,detected_shot
+1689,213.0150,detected_shot
+1797,227.3798,detected_shot
+2080,264.2492,gt_shot
+2092,265.7792,gt_shot

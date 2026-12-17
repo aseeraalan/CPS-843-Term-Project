@@ -1,0 +1,3 @@
+session_id,mode,shot_idx,frame_idx,t_release,level,hand,form_score,issues,elbow_angle_set,knee_angle_set,shoulder_tilt,elbow_flare,hip_offset,wrist_above_elbow,release_elbow_angle,release_height,set_duration,power,target_power,arc_deg,power_error,noise_sd,speed_mult,launch_x,launch_y,hoop_x,hoop_y,outcome,swish,rim_touches,board_touch,points,streak_after
+20261216_192207,timed,1,65,10.1698,1,right,65,elbow_open;elbow_flare,100.20,nan,0.137,0.641,nan,1,147.56,0.628,0.937,4.836,4.000,41.67,0.0589,0.1450,0.9533,647.2,254.7,1024.0,252.0,make,0,1,1,2,1
+20261216_192207,timed,2,131,18.3982,1,right,65,elbow_closed;elbow_flare,82.75,nan,0.022,0.770,nan,1,151.11,0.800,0.932,4.962,4.000,43.40,0.0905,0.1450,0.9390,768.0,234.7,1024.0,252.0,make,0,2,0,2,2

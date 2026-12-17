@@ -1,0 +1,17 @@
+{
+  "session_id": "20261216_192739",
+  "settings": {
+    "source": "camera:0",
+    "hand": "right",
+    "mirror": true,
+    "model_complexity": 1,
+    "seed": null,
+    "target_power": 4.0
+  },
+  "frames": 940,
+  "pose_detection_rate": 0.7627659574468085,
+  "mean_pose_ms": 68.05079297553947,
+  "mean_loop_ms": 148.39868734125048,
+  "mean_fps": 6.738604080105157,
+  "wall_seconds": 140.1768388748169
+}
